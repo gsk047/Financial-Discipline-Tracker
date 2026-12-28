@@ -55,6 +55,7 @@ import com.example.R
 import com.example.data.DisciplineRepository
 import com.example.data.NetworkMonitor
 import com.example.domain.InrFormatter
+import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -81,6 +82,7 @@ fun FinTrackerApp() {
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
+            Log.d("Auth", "AuthStateListener fired: uid=${auth.currentUser?.uid}")
             currentUser = auth.currentUser
         }
         Firebase.auth.addAuthStateListener(listener)

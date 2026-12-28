@@ -174,8 +174,9 @@ fun AuthScreen(
                             isLoading = false
                             errorMessage = msg
                         },
-                        onAuthCancelled = {
+                        onAuthCancelled = { reason ->
                             isLoading = false
+                            errorMessage = reason
                         },
                     )
                 },
