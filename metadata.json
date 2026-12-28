@@ -1,0 +1,6 @@
+{
+  "name": "Financial Discipline Tracker",
+  "description": "A 10x10 daily savings discipline tracker in INR with server-verified rules, missed-day resets, history, and PNG export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

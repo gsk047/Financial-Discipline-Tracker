@@ -1,0 +1,168 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateStr(value) {
+      return value is string && value.size() == 10 && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMissTemplate(tpl) {
+      return tpl is map &&
+             tpl.keys().hasAll(['subject', 'body', 'push']) &&
+             tpl.keys().hasOnly(['subject', 'body', 'push']) &&
+             tpl.subject is string && tpl.subject.size() >= 1 && tpl.subject.size() <= 100 &&
+             tpl.body is string && tpl.body.size() >= 1 && tpl.body.size() <= 1000 &&
+             tpl.push is string && tpl.push.size() >= 1 && tpl.push.size() <= 240;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.email is string && data.email.size() <= 254 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time)) &&
+             (!('lastClockSyncAt' in data) || (data.lastClockSyncAt is timestamp && data.lastClockSyncAt <= request.time)) &&
+             (!('fcmTokens' in data) || (data.fcmTokens is list && data.fcmTokens.size() <= 20 && (data.fcmTokens.size() == 0 || data.fcmTokens[0] is string))) &&
+             (!('lastStrikeDate' in data) || data.lastStrikeDate == null || isValidDateStr(data.lastStrikeDate)) &&
+             (!('missTemplate' in data) || isValidMissTemplate(data.missTemplate)) &&
+             (!('lastProcessedRequestId' in data) || data.lastProcessedRequestId == null || (data.lastProcessedRequestId is string && data.lastProcessedRequestId.size() <= 128));
+    }
+
+    function isValidGrid(data) {
+      return data.n is int && data.n >= 1 && data.n <= 10000 &&
+             data.status in ['ACTIVE', 'COMPLETED', 'DISCARDED'] &&
+             isValidDateStr(data.startDate) &&
+             data.struck is map && data.struck.size() <= 100 &&
+             data.awaitingRestart is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time)) &&
+             (!('completedAt' in data) || data.completedAt == null || (data.completedAt is timestamp && data.completedAt <= request.time)) &&
+             (!('lastStrikeDate' in data) || data.lastStrikeDate == null || isValidDateStr(data.lastStrikeDate)) &&
+             (!('savedPngExported' in data) || data.savedPngExported is bool);
+    }
+
+    function isValidEvent(data) {
+      return data.type in ['STRIKE', 'REJECT', 'MISS', 'RELOAD', 'COMPLETE'] &&
+             data.amount is int && data.amount >= 0 && data.amount <= 100000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('detail' in data) || (data.detail is string && data.detail.size() <= 240)) &&
+             (!('requestId' in data) || (data.requestId is string && data.requestId.size() <= 128)) &&
+             (!('gridId' in data) || (data.gridId is string && data.gridId.size() <= 128));
+    }
+
+    // --- /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['name', 'email', 'createdAt']) &&
+                       incoming().keys().hasOnly([
+                         'name', 'email', 'fcmTokens', 'createdAt', 'updatedAt',
+                         'lastStrikeDate', 'lastClockSyncAt', 'missTemplate',
+                         'lastProcessedRequestId'
+                       ]) &&
+                       isValidUser(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().email == existing().email &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'fcmTokens', 'updatedAt', 'lastStrikeDate',
+                         'lastClockSyncAt', 'missTemplate', 'lastProcessedRequestId'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- /users/{userId}/grids/{gridId} ---
+      match /grids/{gridId} {
+        allow get: if isOwner(userId) && isValidId(gridId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(gridId) &&
+                         incoming().status == 'ACTIVE' &&
+                         incoming().keys().hasAll(['n', 'status', 'startDate', 'struck', 'awaitingRestart', 'createdAt']) &&
+                         incoming().keys().hasOnly([
+                           'n', 'status', 'startDate', 'completedAt', 'struck',
+                           'lastStrikeDate', 'awaitingRestart', 'savedPngExported',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidGrid(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(gridId) &&
+                         isValidGrid(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().n == existing().n &&
+                         (
+                           // Active grid state transitions: strike, missed-day reset, complete, discard
+                           (
+                             existing().status == 'ACTIVE' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'startDate', 'completedAt', 'struck',
+                               'lastStrikeDate', 'awaitingRestart', 'savedPngExported', 'updatedAt'
+                             ])
+                           ) ||
+                           // Completed grids are terminal: only PNG export flag can be marked true
+                           (
+                             existing().status == 'COMPLETED' &&
+                             incoming().status == 'COMPLETED' &&
+                             incoming().struck == existing().struck &&
+                             incoming().startDate == existing().startDate &&
+                             incoming().awaitingRestart == existing().awaitingRestart &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['savedPngExported', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(gridId);
+      }
+
+      // --- /users/{userId}/events/{eventId} ---
+      match /events/{eventId} {
+        allow get: if isOwner(userId) && isValidId(eventId);
+        allow list: if isOwner(userId);
+
+        // Append-only audit events; immutable after creation except account deletion
+        allow create: if isOwner(userId) &&
+                         isValidId(eventId) &&
+                         incoming().keys().hasAll(['type', 'amount', 'createdAt']) &&
+                         incoming().keys().hasOnly(['type', 'amount', 'detail', 'requestId', 'gridId', 'createdAt']) &&
+                         isValidEvent(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(eventId);
+      }
+    }
+  }
+}

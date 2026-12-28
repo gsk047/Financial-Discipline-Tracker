@@ -1,0 +1,151 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user profile, cross-grid last strike date, FCM tokens, and customizable missed-day message template.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "description": "Signed-in Google email address for missed-day alerts."
+        },
+        "fcmTokens": {
+          "type": "array",
+          "description": "Registered FCM device tokens (bounded to max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        },
+        "lastStrikeDate": {
+          "type": "string",
+          "description": "Latest successful strike date in yyyy-MM-dd IST across all grids."
+        },
+        "lastClockSyncAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server clock synchronization timestamp written via FieldValue.serverTimestamp()."
+        },
+        "missTemplate": {
+          "type": "object",
+          "description": "User-editable missed-day notification templates with subject, body, and push text."
+        },
+        "lastProcessedRequestId": {
+          "type": "string",
+          "description": "Idempotency key for the latest deposit recording request."
+        }
+      },
+      "required": ["name", "email", "createdAt"]
+    },
+    "SavingsGrid": {
+      "title": "Savings Grid",
+      "description": "A 10x10 add-n rupee savings grid with strike map, status, and IST date tracking.",
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "integer",
+          "description": "Base deposit amount in whole INR (1..10000)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "COMPLETED", "DISCARDED"],
+          "description": "Grid lifecycle status."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "Day 1 date in yyyy-MM-dd IST."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server completion timestamp when the 100th cell is struck."
+        },
+        "struck": {
+          "type": "object",
+          "description": "Map of cell number string (\"1\"..\"100\") to strike date yyyy-MM-dd IST."
+        },
+        "lastStrikeDate": {
+          "type": "string",
+          "description": "Latest strike date in yyyy-MM-dd IST for this grid."
+        },
+        "awaitingRestart": {
+          "type": "boolean",
+          "description": "True immediately after a missed-day reset; suppresses duplicate miss alerts until next strike."
+        },
+        "savedPngExported": {
+          "type": "boolean",
+          "description": "Tracks whether the user saved a PNG copy for this completed grid."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["n", "status", "startDate", "struck", "awaitingRestart", "createdAt"]
+    },
+    "DisciplineEvent": {
+      "title": "Discipline Event",
+      "description": "Append-only audit log of deposit strikes, rejections, missed-day resets, reloads, and completions.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["STRIKE", "REJECT", "MISS", "RELOAD", "COMPLETE"],
+          "description": "Event type."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Associated INR amount (e.g. deposit entered or total lost on miss)."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Optional concise human-readable reason or metadata."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "Optional idempotency request identifier."
+        },
+        "gridId": {
+          "type": "string",
+          "description": "Optional associated grid document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["type", "amount", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Per-user profile, settings, and cross-grid strike date."
+    },
+    "/users/{userId}/grids/{gridId}": {
+      "schema": { "$ref": "SavingsGrid" },
+      "description": "User-scoped savings grids."
+    },
+    "/users/{userId}/events/{eventId}": {
+      "schema": { "$ref": "DisciplineEvent" },
+      "description": "User-scoped discipline event log."
+    }
+  }
+}
