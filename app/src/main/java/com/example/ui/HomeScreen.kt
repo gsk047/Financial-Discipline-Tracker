@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
@@ -115,43 +113,6 @@ fun HomeScreen(
                 .widthIn(max = 600.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Offline banner (Spec Section 4.3 & Test #12)
-            AnimatedVisibility(visible = !uiState.isOnline) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("offline_banner"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.WifiOff,
-                            contentDescription = "Offline",
-                            tint = colorScheme.onErrorContainer,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Offline — read-only mode",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colorScheme.onErrorContainer,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Connect to the internet to record a deposit, reload, or start a new grid. This stops a late sync from wiping a valid streak.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onErrorContainer,
-                            )
-                        }
-                    }
-                }
-            }
-
             if (uiState.errorMessage != null) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
@@ -187,7 +148,7 @@ fun HomeScreen(
                             CircularProgressIndicator(color = colorScheme.primary)
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Syncing your savings grid...",
+                                text = "Loading your savings grid...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -197,7 +158,6 @@ fun HomeScreen(
 
                 displayGrid == null -> {
                     EmptyGridState(
-                        isOnline = uiState.isOnline,
                         onCreateGrid = { onOpenSetAmount(false) },
                     )
                 }
@@ -220,7 +180,7 @@ fun HomeScreen(
                                     depositInputError = null
                                     showDepositInput = true
                                 },
-                                enabled = uiState.isOnline && !uiState.isBusy,
+                                enabled = !uiState.isBusy,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp)
@@ -237,7 +197,7 @@ fun HomeScreen(
                             }
                             OutlinedButton(
                                 onClick = { showReloadConfirm = true },
-                                enabled = uiState.isOnline && !uiState.isBusy,
+                                enabled = !uiState.isBusy,
                                 modifier = Modifier
                                     .height(52.dp)
                                     .testTag("reload_grid_button"),
@@ -322,7 +282,7 @@ fun HomeScreen(
                                             onOpenSetAmount(false)
                                         }
                                     },
-                                    enabled = uiState.isOnline && !uiState.isBusy,
+                                    enabled = !uiState.isBusy,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(50.dp)
@@ -343,9 +303,9 @@ fun HomeScreen(
                     // The 10x10 Savings Grid
                     SavingsGridBoard(
                         grid = displayGrid,
-                        canInteract = uiState.isOnline && activeGrid != null && !uiState.isBusy,
+                        canInteract = activeGrid != null && !uiState.isBusy,
                         onCellTap = { cell ->
-                            if (activeGrid != null && !activeGrid.isCellStruck(cell) && uiState.isOnline) {
+                            if (activeGrid != null && !activeGrid.isCellStruck(cell)) {
                                 val exactAmount = DisciplineEngine.cellAmount(cell, activeGrid.nInt)
                                 depositInputText = exactAmount.toString()
                                 depositInputError = null
@@ -394,9 +354,9 @@ fun HomeScreen(
                                 color = colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (uiState.serverTodayIst != null) {
+                        if (uiState.todayIst.isNotBlank()) {
                             Text(
-                                text = "IST: ${uiState.serverTodayIst}",
+                                text = "IST: ${uiState.todayIst}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -495,7 +455,7 @@ fun HomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Submit ${InrFormatter.format(confirmAmt)} to the server for today (IST)?",
+                        text = "Record ${InrFormatter.format(confirmAmt)} for today (IST)?",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     if (matchedCell != null && !activeGrid.isCellStruck(matchedCell)) {
@@ -506,7 +466,7 @@ fun HomeScreen(
                         )
                     }
                     Text(
-                        text = "There is no undo and no backdating. The server checks missed-day status and daily limit before striking.",
+                        text = "There is no undo and no backdating. Progress is stored locally on this device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                     )
@@ -910,7 +870,6 @@ private fun SavingsGridBoard(
 
 @Composable
 private fun EmptyGridState(
-    isOnline: Boolean,
     onCreateGrid: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -959,7 +918,6 @@ private fun EmptyGridState(
             Spacer(modifier = Modifier.height(24.dp))
             Button(
                 onClick = onCreateGrid,
-                enabled = isOnline,
                 modifier = Modifier
                     .height(52.dp)
                     .testTag("start_first_grid_button"),

@@ -2,12 +2,11 @@ package com.example.ui
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.DepositActionResult
-import com.example.data.DisciplineRepository
-import com.example.data.NetworkMonitor
+import com.example.data.LocalDisciplineRepository
+import com.example.domain.DisciplineEngine
 import com.example.domain.DisciplineEvent
 import com.example.domain.GridStatus
 import com.example.domain.InrFormatter
@@ -17,17 +16,10 @@ import com.example.domain.SavingsGrid
 import com.example.domain.UserProfile
 import com.example.export.NotificationHelper
 import com.example.export.PngExporter
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -66,119 +58,59 @@ data class LastExportedPng(
 
 data class AppUiState(
     val isLoading: Boolean = true,
-    val isOnline: Boolean = true,
     val isBusy: Boolean = false,
-    val serverTodayIst: String? = null,
-    val profile: UserProfile? = null,
+    val todayIst: String = "",
+    val profile: UserProfile = UserProfile(),
     val activeGrid: SavingsGrid? = null,
     val completedGrids: List<SavingsGrid> = emptyList(),
     val recentEvents: List<DisciplineEvent> = emptyList(),
     val errorMessage: String? = null,
     val alertDialog: AlertDialogState? = null,
     val lastExportedPng: LastExportedPng? = null,
-    val accountDeleted: Boolean = false,
 ) {
     val struckToday: Boolean
         get() {
-            val today = serverTodayIst ?: return false
-            return profile?.lastStrikeDate == today || activeGrid?.lastStrikeDate == today
+            if (todayIst.isBlank()) return false
+            return profile.lastStrikeDate == todayIst || activeGrid?.lastStrikeDate == todayIst
         }
 
     val activeGridStartsTomorrow: Boolean
         get() {
-            val today = serverTodayIst ?: return false
+            if (todayIst.isBlank()) return false
             val start = activeGrid?.startDate ?: return false
-            return IstDateUtil.isAfter(start, today)
-        }
-
-    val latestCompletedUnsaved: Boolean
-        get() {
-            if (activeGrid != null) return false
-            val latest = completedGrids.firstOrNull() ?: return false
-            return !latest.savedPngExported
+            return IstDateUtil.isAfter(start, todayIst)
         }
 }
 
 class MainViewModel(
-    private val repository: DisciplineRepository,
-    private val networkMonitor: NetworkMonitor,
+    private val repository: LocalDisciplineRepository,
     private val appContext: Context,
-    private val currentUserId: String,
 ) : ViewModel() {
 
     private val _isBusy = MutableStateFlow(false)
-    private val _serverTodayIst = MutableStateFlow<String?>(null)
+    private val _todayIst = MutableStateFlow(repository.todayIst())
     private val _alertDialog = MutableStateFlow<AlertDialogState?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
     private val _lastExportedPng = MutableStateFlow<LastExportedPng?>(null)
-    private val _accountDeleted = MutableStateFlow(false)
 
-    // Keep track of which active grid ID we already ran the startup missed-day check for
     private var lastCheckedGridId: String? = null
 
-    private val _isOnline: StateFlow<Boolean> = networkMonitor.isOnline
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = networkMonitor.isCurrentlyOnline(),
-        )
+    private val profileFlow = repository.observeProfile()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UserProfile())
 
-    private val remoteProfile: StateFlow<UserProfile?> = repository.observeUserProfile(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing profile", firestoreError ?: error)
-            _errorMessage.value = firestoreError?.message ?: "Unable to sync profile right now."
-            emit(null)
-        }
+    private val gridsFlow = repository.observeGrids()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
-    private val cachedGrids: StateFlow<List<SavingsGrid>> = repository.observeCachedGrids(currentUserId)
-        .catch { emit(emptyList()) }
+    private val eventsFlow = repository.observeRecentEvents()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    private val remoteGrids: StateFlow<Pair<Boolean, List<SavingsGrid>>> = repository.observeGrids(currentUserId)
-        .map { true to it }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing grids", firestoreError ?: error)
-            emit(false to emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false to emptyList())
-
-    private val recentEvents: StateFlow<List<DisciplineEvent>> = repository.observeRecentEvents(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing events", firestoreError ?: error)
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    private val baseState = combine(
-        _isOnline,
-        remoteProfile,
-        remoteGrids,
-        cachedGrids,
-        recentEvents,
-    ) { online, profile, remotePair, cached, events ->
-        val (hasRemoteLoaded, remoteList) = remotePair
-        val effectiveGrids = if (online && hasRemoteLoaded) remoteList else {
-            if (remoteList.isNotEmpty()) remoteList else cached
-        }
-        val active = effectiveGrids.firstOrNull { it.gridStatus == GridStatus.ACTIVE }
-        val completed = effectiveGrids.filter { it.gridStatus == GridStatus.COMPLETED }
-        val loading = online && !hasRemoteLoaded && cached.isEmpty()
+    private val baseState = combine(profileFlow, gridsFlow, eventsFlow) { profile, grids, events ->
+        val list = grids.orEmpty()
+        val active = list.firstOrNull { it.gridStatus == GridStatus.ACTIVE }
+        val completed = list.filter { it.gridStatus == GridStatus.COMPLETED }
         AppUiState(
-            isLoading = loading,
-            isOnline = online,
+            isLoading = grids == null,
+            todayIst = _todayIst.value,
             profile = profile,
             activeGrid = active,
             completedGrids = completed,
@@ -188,106 +120,81 @@ class MainViewModel(
 
     private val overlayState = combine(
         _isBusy,
-        _serverTodayIst,
+        _todayIst,
         _alertDialog,
         _errorMessage,
         _lastExportedPng,
-    ) { busy, serverDate, alert, err, lastPng ->
-        OverlaySnapshot(busy, serverDate, alert, err, lastPng)
+    ) { busy, today, alert, err, lastPng ->
+        OverlaySnapshot(busy, today, alert, err, lastPng)
     }
 
-    val uiState: StateFlow<AppUiState> = combine(baseState, overlayState, _accountDeleted) { base, overlay, deleted ->
+    val uiState: StateFlow<AppUiState> = combine(baseState, overlayState) { base, overlay ->
         base.copy(
             isBusy = overlay.isBusy,
-            serverTodayIst = overlay.serverTodayIst,
+            todayIst = overlay.todayIst,
             alertDialog = overlay.alertDialog,
             errorMessage = overlay.errorMessage,
             lastExportedPng = overlay.lastExportedPng,
-            accountDeleted = deleted,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = AppUiState(isLoading = true, isOnline = networkMonitor.isCurrentlyOnline()),
+        initialValue = AppUiState(isLoading = true, todayIst = repository.todayIst()),
     )
 
     init {
-        initializeSession()
-        observeActiveGridForMissCheck()
-    }
-
-    private fun initializeSession() {
-        val currentUser = Firebase.auth.currentUser
-        if (currentUser == null || currentUser.uid != currentUserId) return
-
         viewModelScope.launch {
-            if (!networkMonitor.isCurrentlyOnline()) return@launch
-            repository.ensureUserProfile(currentUser)
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to initialize account." }
-            syncServerClock()
+            repository.ensureLocalProfile()
+            refreshDateAndCheckMiss()
         }
+        observeActiveGridForMissCheck()
     }
 
     private fun observeActiveGridForMissCheck() {
         viewModelScope.launch {
-            combine(_isOnline, remoteGrids) { online, pair -> online to pair }
-                .collect { (online, pair) ->
-                    if (!online || !pair.first) return@collect
-                    val active = pair.second.firstOrNull { it.gridStatus == GridStatus.ACTIVE } ?: return@collect
-                    if (active.id == lastCheckedGridId) return@collect
-                    lastCheckedGridId = active.id
-                    runMissedDayCheck(active.id)
-                }
+            gridsFlow.collect { grids ->
+                val active = grids?.firstOrNull { it.gridStatus == GridStatus.ACTIVE } ?: return@collect
+                if (active.id == lastCheckedGridId) return@collect
+                lastCheckedGridId = active.id
+                runMissedDayCheck(active.id)
+            }
         }
     }
 
-    fun syncServerClock() {
-        if (!networkMonitor.isCurrentlyOnline()) return
+    fun refreshDateAndCheckMiss() {
+        _todayIst.value = repository.todayIst()
+        val activeId = uiState.value.activeGrid?.id ?: return
         viewModelScope.launch {
-            repository.fetchServerTodayIst(currentUserId)
-                .onSuccess { _serverTodayIst.value = it }
-                .onFailure { Log.w(TAG, "Server clock sync failed", it) }
+            runMissedDayCheck(activeId)
         }
     }
 
     private suspend fun runMissedDayCheck(activeGridId: String) {
-        repository.checkMissedDay(currentUserId, activeGridId)
-            .onSuccess { missNotification ->
-                if (missNotification != null) {
-                    NotificationHelper.notifyMissedDay(
-                        context = appContext,
-                        title = missNotification.subject,
-                        body = missNotification.pushText,
-                    )
-                    _alertDialog.value = AlertDialogState.MissedDayReset(
-                        title = missNotification.subject,
-                        message = missNotification.body,
-                    )
-                }
-                syncServerClock()
-            }
-            .onFailure {
-                Log.w(TAG, "Missed-day check skipped", it)
-            }
+        val missNotification = repository.checkMissedDay(activeGridId) ?: return
+        _todayIst.value = repository.todayIst()
+        NotificationHelper.notifyMissedDay(
+            context = appContext,
+            title = missNotification.subject,
+            body = missNotification.pushText,
+        )
+        _alertDialog.value = AlertDialogState.MissedDayReset(
+            title = missNotification.subject,
+            message = missNotification.body,
+        )
     }
 
     fun createOrReloadGrid(n: Long, isReload: Boolean, onSuccess: () -> Unit) {
-        if (!networkMonitor.isCurrentlyOnline()) {
-            _errorMessage.value = "Internet connection required to create or reload a grid."
-            return
-        }
         viewModelScope.launch {
             _isBusy.value = true
             _errorMessage.value = null
+            _todayIst.value = repository.todayIst()
             val existingActiveId = uiState.value.activeGrid?.id
             repository.createOrReloadGrid(
-                userId = currentUserId,
                 n = n,
                 existingActiveGridId = existingActiveId,
                 isReload = isReload,
             ).onSuccess { newGridId ->
                 lastCheckedGridId = newGridId
-                syncServerClock()
                 onSuccess()
             }.onFailure { err ->
                 _errorMessage.value = err.localizedMessage ?: "Failed to save grid."
@@ -301,20 +208,15 @@ class MainViewModel(
             _errorMessage.value = "Create a grid first."
             return
         }
-        if (!networkMonitor.isCurrentlyOnline()) {
-            _errorMessage.value = "You are offline. Connect to the internet to record a deposit."
-            return
-        }
         viewModelScope.launch {
             _isBusy.value = true
             _errorMessage.value = null
+            _todayIst.value = repository.todayIst()
             repository.recordDeposit(
-                userId = currentUserId,
                 gridId = activeGrid.id,
                 amount = amount,
                 requestId = requestId,
             ).onSuccess { result ->
-                syncServerClock()
                 when (result) {
                     is DepositActionResult.DuplicateIgnored -> Unit
 
@@ -346,14 +248,14 @@ class MainViewModel(
                             null
                         }
                         val title = when (result.reason) {
-                            com.example.domain.DisciplineEngine.RejectReason.ALREADY_STRUCK_TODAY -> {
+                            DisciplineEngine.RejectReason.ALREADY_STRUCK_TODAY -> {
                                 NotificationHelper.notifySecondDeposit(appContext, result.message)
                                 "Second deposit rejected"
                             }
-                            com.example.domain.DisciplineEngine.RejectReason.NOT_STARTED -> {
+                            DisciplineEngine.RejectReason.NOT_STARTED -> {
                                 "Grid starts tomorrow"
                             }
-                            com.example.domain.DisciplineEngine.RejectReason.AMOUNT_NOT_FOUND_OR_USED -> {
+                            DisciplineEngine.RejectReason.AMOUNT_NOT_FOUND_OR_USED -> {
                                 NotificationHelper.notifyWrongAmount(appContext, result.message)
                                 "Wrong amount"
                             }
@@ -376,13 +278,11 @@ class MainViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             _errorMessage.value = null
-            val userName = uiState.value.profile?.name ?: Firebase.auth.currentUser?.displayName ?: "Saver"
+            val userName = uiState.value.profile.name.ifBlank { "Saver" }
             PngExporter.exportCompletedGridToDevice(appContext, grid, userName)
                 .onSuccess { export ->
                     _lastExportedPng.value = LastExportedPng(grid.id, export.uri, export.displayPath)
-                    if (networkMonitor.isCurrentlyOnline()) {
-                        repository.markGridPngExported(currentUserId, grid.id)
-                    }
+                    repository.markGridPngExported(grid.id)
                     if (shareToDriveAfter) {
                         val launched = PngExporter.launchShareToDrive(appContext, export.uri, grid)
                         _alertDialog.value = AlertDialogState.InfoMessage(
@@ -419,11 +319,25 @@ class MainViewModel(
         }
     }
 
-    fun saveMissTemplate(template: MissTemplate, onSaved: () -> Unit) {
-        if (!networkMonitor.isCurrentlyOnline()) {
-            _errorMessage.value = "Internet connection required to save message settings."
-            return
+    fun saveProfileName(name: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _errorMessage.value = null
+            repository.updateProfileName(name)
+                .onSuccess {
+                    _alertDialog.value = AlertDialogState.InfoMessage(
+                        title = "Name updated",
+                        message = "Your display name has been saved locally.",
+                    )
+                }
+                .onFailure { err ->
+                    _errorMessage.value = err.localizedMessage ?: "Could not update name."
+                }
+            _isBusy.value = false
         }
+    }
+
+    fun saveMissTemplate(template: MissTemplate) {
         val validationError = MissTemplate.validate(template)
         if (validationError != null) {
             _errorMessage.value = validationError
@@ -432,12 +346,11 @@ class MainViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             _errorMessage.value = null
-            repository.updateMissTemplate(currentUserId, template)
+            repository.updateMissTemplate(template)
                 .onSuccess {
-                    onSaved()
                     _alertDialog.value = AlertDialogState.InfoMessage(
                         title = "Template saved",
-                        message = "Your missed-day push and email message has been updated.",
+                        message = "Your missed-day alert message has been saved locally.",
                     )
                 }
                 .onFailure { err ->
@@ -447,23 +360,17 @@ class MainViewModel(
         }
     }
 
-    fun deleteAccount(onComplete: () -> Unit) {
-        if (!networkMonitor.isCurrentlyOnline()) {
-            _errorMessage.value = "Internet connection required to delete your account."
-            return
-        }
+    fun clearAllData() {
         viewModelScope.launch {
             _isBusy.value = true
             _errorMessage.value = null
-            repository.deleteAccount(currentUserId)
-                .onSuccess {
-                    _accountDeleted.value = true
-                    onComplete()
-                }
-                .onFailure { err ->
-                    _errorMessage.value = err.localizedMessage
-                        ?: "Failed to delete account. You may need to sign out and sign in again first."
-                }
+            repository.clearAllLocalData()
+            lastCheckedGridId = null
+            _lastExportedPng.value = null
+            _alertDialog.value = AlertDialogState.InfoMessage(
+                title = "Data cleared",
+                message = "All local grids, activity logs, and settings have been reset.",
+            )
             _isBusy.value = false
         }
     }
@@ -478,14 +385,13 @@ class MainViewModel(
 
     private data class OverlaySnapshot(
         val isBusy: Boolean,
-        val serverTodayIst: String?,
+        val todayIst: String,
         val alertDialog: AlertDialogState?,
         val errorMessage: String?,
         val lastExportedPng: LastExportedPng?,
     )
 
     private companion object {
-        const val TAG = "MainViewModel"
         const val STOP_TIMEOUT_MS = 5000L
     }
 }

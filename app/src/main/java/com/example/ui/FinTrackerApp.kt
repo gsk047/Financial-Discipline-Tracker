@@ -32,33 +32,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
-import com.example.data.DisciplineRepository
-import com.example.data.NetworkMonitor
+import com.example.data.LocalDisciplineDatabase
+import com.example.data.LocalDisciplineRepository
 import com.example.domain.InrFormatter
-import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 
 enum class AppTab(
     val route: String,
@@ -76,58 +67,19 @@ sealed interface AppScreen {
     data class SetAmount(val isReload: Boolean) : AppScreen
 }
 
-@Composable
-fun FinTrackerApp() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            Log.d("Auth", "AuthStateListener fired: uid=${auth.currentUser?.uid}")
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose {
-            Firebase.auth.removeAuthStateListener(listener)
-        }
-    }
-
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(user.uid) {
-            AuthenticatedShell(
-                currentUserId = user.uid,
-                userEmail = user.email ?: "",
-                onSignedOut = { currentUser = Firebase.auth.currentUser },
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedShell(
-    currentUserId: String,
-    userEmail: String,
-    onSignedOut: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
+fun FinTrackerApp() {
     val viewModel: MainViewModel = viewModel(
-        key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
+                val db = LocalDisciplineDatabase.getInstance(app)
                 MainViewModel(
-                    repository = DisciplineRepository(app),
-                    networkMonitor = NetworkMonitor(app),
+                    repository = LocalDisciplineRepository(db),
                     appContext = app.applicationContext,
-                    currentUserId = currentUserId,
                 )
             }
         },
@@ -136,14 +88,6 @@ private fun AuthenticatedShell(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Tab(AppTab.GRID)) }
     val activeTab = (currentScreen as? AppScreen.Tab)?.tab ?: AppTab.GRID
-
-    val handleSignOut: () -> Unit = {
-        performSignOut(
-            credentialManager = credentialManager,
-            scope = scope,
-            onSignOutComplete = onSignedOut,
-        )
-    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
@@ -228,8 +172,7 @@ private fun AuthenticatedShell(
                             SetAmountScreen(
                                 isReload = screen.isReload,
                                 struckToday = uiState.struckToday,
-                                serverTodayIst = uiState.serverTodayIst,
-                                isOnline = uiState.isOnline,
+                                todayIst = uiState.todayIst,
                                 isBusy = uiState.isBusy,
                                 onConfirm = { n ->
                                     viewModel.createOrReloadGrid(
@@ -277,15 +220,12 @@ private fun AuthenticatedShell(
 
                                 AppTab.SETTINGS -> SettingsScreen(
                                     profile = uiState.profile,
-                                    userEmail = userEmail,
-                                    isOnline = uiState.isOnline,
                                     isBusy = uiState.isBusy,
-                                    onSaveTemplate = { tpl ->
-                                        viewModel.saveMissTemplate(tpl, onSaved = {})
-                                    },
-                                    onSignOut = handleSignOut,
-                                    onDeleteAccount = {
-                                        viewModel.deleteAccount(onComplete = handleSignOut)
+                                    onSaveName = { name -> viewModel.saveProfileName(name) },
+                                    onSaveTemplate = { tpl -> viewModel.saveMissTemplate(tpl) },
+                                    onClearAllData = {
+                                        viewModel.clearAllData()
+                                        currentScreen = AppScreen.Tab(AppTab.GRID)
                                     },
                                 )
                             }
@@ -296,7 +236,6 @@ private fun AuthenticatedShell(
         }
     }
 
-    // Global outcome dialogs (Spec Section 5: in-app dialog + push for rejections & completion)
     when (val dialog = uiState.alertDialog) {
         is AlertDialogState.DepositStruck -> {
             AlertDialog(

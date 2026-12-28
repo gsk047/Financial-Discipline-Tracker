@@ -1,8 +1,6 @@
 package com.example.ui
 
 import android.Manifest
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,11 +21,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Policy
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
@@ -35,7 +31,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,9 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.domain.MissTemplate
 import com.example.domain.UserProfile
 import com.example.export.NotificationHelper
@@ -63,13 +56,11 @@ import com.example.export.NotificationHelper
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
-    profile: UserProfile?,
-    userEmail: String,
-    isOnline: Boolean,
+    profile: UserProfile,
     isBusy: Boolean,
+    onSaveName: (String) -> Unit,
     onSaveTemplate: (MissTemplate) -> Unit,
-    onSignOut: () -> Unit,
-    onDeleteAccount: () -> Unit,
+    onClearAllData: () -> Unit,
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
@@ -83,24 +74,21 @@ fun SettingsScreen(
         hasNotifPermission = granted
     }
 
-    val savedTpl = profile?.missTemplate ?: MissTemplate.default()
-    var subject by remember { mutableStateOf(savedTpl.subject) }
-    var body by remember { mutableStateOf(savedTpl.body) }
-    var push by remember { mutableStateOf(savedTpl.push) }
-    var templateLoadedFromUid by remember { mutableStateOf(profile?.id ?: "") }
+    var nameInput by remember { mutableStateOf(profile.name) }
+    var subject by remember { mutableStateOf(profile.missTemplate.subject) }
+    var body by remember { mutableStateOf(profile.missTemplate.body) }
+    var push by remember { mutableStateOf(profile.missTemplate.push) }
     var templateError by remember { mutableStateOf<String?>(null) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
-    LaunchedEffect(profile?.id, profile?.missTemplate) {
-        if (profile != null && profile.id != templateLoadedFromUid) {
-            subject = profile.missTemplate.subject
-            body = profile.missTemplate.body
-            push = profile.missTemplate.push
-            templateLoadedFromUid = profile.id
-        }
+    LaunchedEffect(profile.name, profile.missTemplate) {
+        nameInput = profile.name
+        subject = profile.missTemplate.subject
+        body = profile.missTemplate.body
+        push = profile.missTemplate.push
     }
 
-    val previewName = profile?.name ?: "Saver"
+    val previewName = nameInput.ifBlank { "Saver" }
     val previewSubject = MissTemplate.render(subject, previewName, "2026-12-27", 14, 2100L, 20)
     val previewPush = MissTemplate.render(push, previewName, "2026-12-27", 14, 2100L, 20)
 
@@ -123,7 +111,7 @@ fun SettingsScreen(
                 color = colorScheme.onBackground,
             )
 
-            // Account card
+            // Local storage & profile name card
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = colorScheme.surfaceContainerLowest,
@@ -134,27 +122,51 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storage,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Stored locally on this device",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colorScheme.onSurface,
+                        )
+                    }
                     Text(
-                        text = profile?.name?.ifBlank { "Google Account" } ?: "Google Account",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colorScheme.onSurface,
-                    )
-                    Text(
-                        text = userEmail.ifBlank { profile?.email ?: "" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "Missed-day emails are sent only to this signed-in Google address.",
+                        text = "No sign-in required. All grids and deposit logs are saved privately on your phone. Export completed grids as PNG anytime.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                     )
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it.take(60) },
+                        label = { Text("Display name (for PNG certificates)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("display_name_input"),
+                    )
+                    Button(
+                        onClick = { onSaveName(nameInput) },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("save_name_button"),
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save name")
+                    }
                 }
             }
 
-            // Notification permission card (Android 13+ Spec Section 5)
+            // Notification permission card (Android 13+)
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = colorScheme.surfaceContainerLowest,
@@ -183,9 +195,9 @@ fun SettingsScreen(
                     }
                     Text(
                         text = if (hasNotifPermission) {
-                            "Alerts for wrong amounts, second deposits, missed days, and completions are active."
+                            "Local alerts for wrong amounts, second deposits, missed days, and completions are active."
                         } else {
-                            "Allow notifications for instant alerts. If denied, email alerts still work once backend SMTP is enabled."
+                            "Enable notifications to receive on-device alerts when a deposit is rejected, a day is missed, or a grid completes."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
@@ -203,7 +215,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Missed-day message editor (Spec Section 5)
+            // Missed-day message editor
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = colorScheme.surfaceContainerLowest,
@@ -222,7 +234,7 @@ fun SettingsScreen(
                         color = colorScheme.onSurface,
                     )
                     Text(
-                        text = "Tap a placeholder to insert into the email body. {amount_lost} shows the total of cleared cells — no actual bank money is lost.",
+                        text = "Tap a placeholder to insert into the message body. {amount_lost} shows the total of cleared cells — no actual bank money is lost.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                     )
@@ -252,7 +264,7 @@ fun SettingsScreen(
                                 templateError = null
                             }
                         },
-                        label = { Text("Email subject") },
+                        label = { Text("Alert title") },
                         singleLine = true,
                         supportingText = { Text("${subject.length} / ${MissTemplate.MAX_SUBJECT_LENGTH}") },
                         modifier = Modifier
@@ -268,7 +280,7 @@ fun SettingsScreen(
                                 templateError = null
                             }
                         },
-                        label = { Text("Email body") },
+                        label = { Text("Alert body") },
                         minLines = 4,
                         maxLines = 8,
                         supportingText = { Text("${body.length} / ${MissTemplate.MAX_BODY_LENGTH}") },
@@ -285,7 +297,7 @@ fun SettingsScreen(
                                 templateError = null
                             }
                         },
-                        label = { Text("Push notification text") },
+                        label = { Text("Notification text") },
                         minLines = 2,
                         maxLines = 4,
                         supportingText = { Text("${push.length} / ${MissTemplate.MAX_PUSH_LENGTH}") },
@@ -368,7 +380,7 @@ fun SettingsScreen(
                                     onSaveTemplate(candidate)
                                 }
                             },
-                            enabled = isOnline && !isBusy,
+                            enabled = !isBusy,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -386,64 +398,9 @@ fun SettingsScreen(
                 }
             }
 
-            // Play Store compliance links (Spec Section 9)
-            val privacyUrl = stringResource(R.string.privacy_policy_url)
-            val deletionUrl = stringResource(R.string.account_deletion_url)
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = colorScheme.surfaceContainerLowest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f), MaterialTheme.shapes.medium),
-            ) {
-                Column(modifier = Modifier.padding(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(privacyUrl)))
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Icon(Icons.Outlined.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.privacy_policy_label), modifier = Modifier.weight(1f))
-                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                    HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    TextButton(
-                        onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deletionUrl)))
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Icon(Icons.Outlined.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.data_deletion_web_label), modifier = Modifier.weight(1f))
-                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-
-            // Sign out & Delete Account
-            OutlinedButton(
-                onClick = onSignOut,
-                enabled = !isBusy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("sign_out_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign out")
-            }
-
             Button(
-                onClick = { showDeleteConfirm = true },
-                enabled = isOnline && !isBusy,
+                onClick = { showClearConfirm = true },
+                enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colorScheme.errorContainer,
                     contentColor = colorScheme.onErrorContainer,
@@ -451,44 +408,44 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .testTag("delete_account_button"),
+                    .testTag("clear_local_data_button"),
             ) {
                 Icon(Icons.Outlined.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Delete account & all data")
+                Text("Clear all local data")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
-    if (showDeleteConfirm) {
+    if (showClearConfirm) {
         AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete account permanently?") },
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear all local data?") },
             text = {
                 Text(
-                    text = "This permanently deletes your Google-linked profile, all active and completed savings grids, your activity log, and your sign-in account. Local PNG certificates already saved to Pictures stay on your device.",
+                    text = "This permanently deletes all active and completed savings grids, your activity log, and saved settings from this device. PNG certificates already saved to Pictures stay safe.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showDeleteConfirm = false
-                        onDeleteAccount()
+                        showClearConfirm = false
+                        onClearAllData()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colorScheme.error,
                         contentColor = colorScheme.onError,
                     ),
-                    modifier = Modifier.testTag("confirm_delete_account_button"),
+                    modifier = Modifier.testTag("confirm_clear_data_button"),
                 ) {
-                    Text("Delete forever")
+                    Text("Clear forever")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(onClick = { showClearConfirm = false }) {
                     Text("Cancel")
                 }
             },

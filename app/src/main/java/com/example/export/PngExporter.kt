@@ -154,7 +154,7 @@ object PngExporter {
         canvas.drawText("100-Day Completed Savings Grid Certificate", 60f, 140f, subtitlePaint)
         canvas.drawText("SAVED BY: ${userName.uppercase().ifBlank { "SAVER" }}", 60f, 195f, goldBadgePaint)
 
-        val completionDate = grid.completedAt?.toDate()?.time?.let { IstDateUtil.formatDateIst(it) }
+        val completionDate = grid.completedAtMillis?.let { IstDateUtil.formatDateIst(it) }
             ?: grid.lastStrikeDate
             ?: "Completed"
 

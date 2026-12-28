@@ -1,11 +1,5 @@
 package com.example.domain
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
-
 enum class GridStatus {
     ACTIVE,
     COMPLETED,
@@ -30,19 +24,11 @@ enum class DisciplineEventType {
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class MissTemplate(
     val subject: String = DEFAULT_SUBJECT,
     val body: String = DEFAULT_BODY,
     val push: String = DEFAULT_PUSH,
 ) {
-    fun toMap(): Map<String, Any> = mapOf(
-        "subject" to subject,
-        "body" to body,
-        "push" to push,
-    )
-
     companion object {
         const val MAX_SUBJECT_LENGTH = 100
         const val MAX_BODY_LENGTH = 1000
@@ -65,10 +51,10 @@ data class MissTemplate(
         fun default() = MissTemplate()
 
         fun validate(template: MissTemplate): String? = when {
-            template.subject.isBlank() -> "Email subject cannot be empty."
-            template.subject.length > MAX_SUBJECT_LENGTH -> "Email subject must be $MAX_SUBJECT_LENGTH characters or fewer."
-            template.body.isBlank() -> "Email body cannot be empty."
-            template.body.length > MAX_BODY_LENGTH -> "Email body must be $MAX_BODY_LENGTH characters or fewer."
+            template.subject.isBlank() -> "Message subject cannot be empty."
+            template.subject.length > MAX_SUBJECT_LENGTH -> "Message subject must be $MAX_SUBJECT_LENGTH characters or fewer."
+            template.body.isBlank() -> "Message body cannot be empty."
+            template.body.length > MAX_BODY_LENGTH -> "Message body must be $MAX_BODY_LENGTH characters or fewer."
             template.push.isBlank() -> "Push message cannot be empty."
             template.push.length > MAX_PUSH_LENGTH -> "Push message must be $MAX_PUSH_LENGTH characters or fewer."
             else -> null
@@ -92,35 +78,30 @@ data class MissTemplate(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class UserProfile(
-    @DocumentId val id: String = "",
-    val name: String = "",
-    val email: String = "",
-    val fcmTokens: List<String> = emptyList(),
+    val id: String = LOCAL_PROFILE_ID,
+    val name: String = "Saver",
     val lastStrikeDate: String? = null,
     val lastProcessedRequestId: String? = null,
     val missTemplate: MissTemplate = MissTemplate.default(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-    @ServerTimestamp val lastClockSyncAt: Timestamp? = null,
-)
+) {
+    companion object {
+        const val LOCAL_PROFILE_ID = "local"
+    }
+}
 
-@Keep
-@IgnoreExtraProperties
 data class SavingsGrid(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val n: Long = 0L,
     val status: String = GridStatus.ACTIVE.name,
     val startDate: String = "",
-    val completedAt: Timestamp? = null,
+    val completedAtMillis: Long? = null,
     val struck: Map<String, String> = emptyMap(),
     val lastStrikeDate: String? = null,
     val awaitingRestart: Boolean = false,
     val savedPngExported: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
 ) {
     val gridStatus: GridStatus
         get() = GridStatus.safeValueOf(status)
@@ -151,16 +132,14 @@ data class SavingsGrid(
     fun cellStrikeDate(cell: Int): String? = struck[cell.toString()]
 }
 
-@Keep
-@IgnoreExtraProperties
 data class DisciplineEvent(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val type: String = DisciplineEventType.STRIKE.name,
     val amount: Long = 0L,
     val detail: String? = null,
     val requestId: String? = null,
     val gridId: String? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
+    val createdAtMillis: Long = 0L,
 ) {
     val eventType: DisciplineEventType
         get() = DisciplineEventType.safeValueOf(type)

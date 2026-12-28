@@ -50,8 +50,7 @@ import com.example.ui.theme.MonoFontFamily
 fun SetAmountScreen(
     isReload: Boolean,
     struckToday: Boolean,
-    serverTodayIst: String?,
-    isOnline: Boolean,
+    todayIst: String,
     isBusy: Boolean,
     onConfirm: (n: Long) -> Unit,
     onBack: () -> Unit,
@@ -66,11 +65,11 @@ fun SetAmountScreen(
     val validN = if (parsedN != null && validationError == null) parsedN.toInt() else null
 
     val colorScheme = MaterialTheme.colorScheme
-    val startDateLabel = remember(struckToday, serverTodayIst) {
-        if (serverTodayIst == null) {
+    val startDateLabel = remember(struckToday, todayIst) {
+        if (todayIst.isBlank()) {
             if (struckToday) "tomorrow (IST)" else "today (IST)"
         } else {
-            val d = DisciplineEngine.computeStartDate(serverTodayIst, if (struckToday) serverTodayIst else null)
+            val d = DisciplineEngine.computeStartDate(todayIst, if (struckToday) todayIst else null)
             "${IstDateUtil.formatDisplayDate(d)} ($d IST)"
         }
     }
@@ -227,7 +226,7 @@ fun SetAmountScreen(
                         if (err != null) inputError = err else onConfirm(n)
                     }
                 },
-                enabled = isOnline && !isBusy && validN != null,
+                enabled = !isBusy && validN != null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)

@@ -157,7 +157,7 @@ private fun CompletedGridCard(
     onShareToDrive: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val completionDate = grid.completedAt?.toDate()?.time?.let { IstDateUtil.formatDateIst(it) }
+    val completionDate = grid.completedAtMillis?.let { IstDateUtil.formatDateIst(it) }
         ?: grid.lastStrikeDate
         ?: "Completed"
 
@@ -266,7 +266,7 @@ private fun EventRow(event: DisciplineEvent) {
         DisciplineEventType.REJECT -> Triple(Icons.Rounded.Block, colorScheme.secondary, "Rejected")
         DisciplineEventType.RELOAD -> Triple(Icons.Rounded.Refresh, colorScheme.tertiary, "Reloaded")
     }
-    val dateText = event.createdAt?.toDate()?.time?.let { IstDateUtil.formatDateIst(it) } ?: ""
+    val dateText = if (event.createdAtMillis > 0L) IstDateUtil.formatDateIst(event.createdAtMillis) else ""
 
     Surface(
         shape = MaterialTheme.shapes.small,
